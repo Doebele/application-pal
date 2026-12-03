@@ -870,6 +870,10 @@ function GoogleSection() {
   const { t } = useTranslation();
   const desktop = useAuth().user?.mode === "desktop";
   const [waiting, setWaiting] = useState(false);
+  // Desktop reconnect: the sign-in counts only once the token is new (connectedAt changed);
+  // reconnects remounts the Google sub-sections so they load with the new token.
+  const waitSince = useRef<string | null>(null);
+  const [reconnects, setReconnects] = useState(0);
   const [connectErr, setConnectErr] = useState<string | null>(null);
   // driveApplicationsFolderId now lives in user_profile (per-user), not Zustand
   const [driveApplicationsFolderId, setDriveApplicationsFolderIdState] = useState("");
@@ -944,8 +948,10 @@ function GoogleSection() {
     if (!waiting) return;
     const started = Date.now();
     const timer = setInterval(async () => {
-      const r = await api.get<{ connected: boolean }>("/api/google/status").catch(() => null);
-      if (r?.data.connected) { setWaiting(false); setStatus("connected"); }
+      const r = await api.get<{ connected: boolean; connectedAt?: string | null }>("/api/google/status").catch(() => null);
+      if (r?.data.connected && (r.data.connectedAt ?? null) !== waitSince.current) {
+        setWaiting(false); setStatus("connected"); setReconnects(n => n + 1);
+      }
       else if (Date.now() - started > 5 * 60 * 1000) { setWaiting(false); setConnectErr(t("settings.googleTimeout")); }
     }, 2000);
     return () => clearInterval(timer);
@@ -954,7 +960,11 @@ function GoogleSection() {
   const connect = async () => {
     if (desktop) {
       setConnectErr(null);
-      try { await api.post("/api/google/connect"); setWaiting(true); }
+      try {
+        const before = await api.get<{ connected: boolean; connectedAt?: string | null }>("/api/google/status").catch(() => null);
+        waitSince.current = before?.data.connected ? before.data.connectedAt ?? null : null;
+        await api.post("/api/google/connect"); setWaiting(true);
+      }
       catch (e: unknown) { setConnectErr((e as { response?: { data?: { error?: string } } })?.response?.data?.error ?? t("settings.googleConnectFailed")); }
       return;
     }
@@ -1083,11 +1093,11 @@ function GoogleSection() {
       )}
 
       {/* RAV proof sheet — only when connected */}
-      {status === "connected" && ravEnabled && <RavSheetSubSection onReconnect={connect} />}
+      {status === "connected" && ravEnabled && <RavSheetSubSection key={`rav-${reconnects}`} onReconnect={connect} />}
 
       {/* Google Calendar — only when connected */}
       {status === "connected" && (
-        <CalendarSubSection onReconnect={connect} />
+        <CalendarSubSection key={`cal-${reconnects}`} onReconnect={connect} />
       )}
     </div>
   );

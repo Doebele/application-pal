@@ -5118,6 +5118,9 @@ app.get("/api/google/status", async (c) => {
   return c.json({
     connected: hasRefreshToken || !expired,
     expiresAt: token.expiresAt,
+    // Changes with every new sign-in: the desktop reconnect polls for a new value,
+    // since an old (possibly revoked) token already reports `connected`.
+    connectedAt: token.createdAt,
     // The Sheets API accepts the full `drive` scope for read, write and create —
     // `spreadsheets` is only the narrower, explicit alternative. Checking for the
     // latter alone falsely fails every token issued before it was requested.
@@ -5193,6 +5196,7 @@ async function getDriveAccessToken(userId?: string): Promise<string | null> {
         }),
       });
       const data = await res.json() as { access_token?: string; expires_in?: number; error?: string };
+      if (!data.access_token) console.warn("[google] Token-Erneuerung fehlgeschlagen:", data.error ?? res.status);
       if (data.access_token) {
         const expiresAt = data.expires_in
           ? new Date(Date.now() + data.expires_in * 1000)
