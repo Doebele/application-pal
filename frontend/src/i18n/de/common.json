@@ -761,7 +761,8 @@
       "usOnly": "zurzeit nur für Entwickler in den USA",
       "codingPlan": "braucht das Coding-Abo des Anbieters",
       "china": "Zugang für Konten in Festland-China"
-    }
+    },
+    "googleExpired": "Die Google-Verbindung ist abgelaufen oder wurde widerrufen. Bitte neu verbinden."
   },
   "templates": {
     "title": "Vorlagen",

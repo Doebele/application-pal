@@ -761,7 +761,8 @@
       "usOnly": "actuellement réservé aux développeurs aux États-Unis",
       "codingPlan": "nécessite l’abonnement coding du fournisseur",
       "china": "accès pour les comptes de Chine continentale"
-    }
+    },
+    "googleExpired": "La connexion Google a expiré ou a été révoquée. Veuillez vous reconnecter."
   },
   "templates": {
     "title": "Modèles",
