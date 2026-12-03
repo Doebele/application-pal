@@ -168,6 +168,25 @@ function issueTokens(c: Parameters<typeof setCookie>[0], userId: string, remembe
   return refresh;
 }
 
+/**
+ * The signed-in user of this request, or null. Refreshes silently via the refresh token
+ * when the access token is invalid — or already gone: its cookie expires together with
+ * the token, so an idle tab sends none. A 401 makes the frontend jump to /setup and back.
+ */
+async function sessionUserId(c: Parameters<typeof issueTokens>[0]): Promise<string | null> {
+  const token = getCookie(c, "access_token");
+  if (token) {
+    try { return (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; } catch { /* try refresh */ }
+  }
+  const refresh = getCookie(c, "refresh_token");
+  if (!refresh) return null;
+  try {
+    const rp = jwt.verify(refresh, getJwtSecret()) as { userId: string; rememberMe?: boolean };
+    issueTokens(c, rp.userId, rp.rememberMe === true, await getSessionTimeout(rp.userId));
+    return rp.userId;
+  } catch { return null; }
+}
+
 function getUserId(c: Parameters<typeof issueTokens>[0]): string {
   return c.get("userId" as never) as string;
 }
@@ -225,25 +244,10 @@ app.use("/api/*", async (c, next) => {
       || (IS_DESKTOP && (p === "/api/google/picker-page" || p === "/api/google/picker-result"))) {
     return next();
   }
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  try {
-    const payload = jwt.verify(token, getJwtSecret()) as { userId: string };
-    c.set("userId" as never, payload.userId);
-    return withUserCtx(c.req.method, payload.userId, next);
-  } catch {
-    // Try refresh token silently
-    const refresh = getCookie(c, "refresh_token");
-    if (refresh) {
-      try {
-        const rp = jwt.verify(refresh, getJwtSecret()) as { userId: string; rememberMe?: boolean };
-        issueTokens(c, rp.userId, rp.rememberMe === true, await getSessionTimeout(rp.userId));
-        c.set("userId" as never, rp.userId);
-        return withUserCtx(c.req.method, rp.userId, next);
-      } catch { /* fall through */ }
-    }
-    return c.json({ error: "Unauthorized" }, 401);
-  }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
+  c.set("userId" as never, userId);
+  return withUserCtx(c.req.method, userId, next);
 });
 
 // ─── Auth Routes ──────────────────────────────────────────────
@@ -511,11 +515,8 @@ app.post("/api/auth/reset-password", async (c) => {
 
 // Change password (while logged in)
 app.post("/api/auth/change-password", async (c) => {
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  let userId: string;
-  try { userId = (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; }
-  catch { return c.json({ error: "Unauthorized" }, 401); }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const { currentPassword, newPassword } = await c.req.json<{ currentPassword: string; newPassword: string }>();
   if (!newPassword || newPassword.length < 8) return c.json({ error: "Neues Passwort muss min. 8 Zeichen haben" }, 400);
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
@@ -536,11 +537,8 @@ function getRpId(): string {
 
 // Generate registration options
 app.get("/api/auth/webauthn/register-options", async (c) => {
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  let userId: string;
-  try { userId = (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; }
-  catch { return c.json({ error: "Unauthorized" }, 401); }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const existingCreds = await db.select().from(webauthnCredentials).where(eq(webauthnCredentials.userId, userId));
@@ -556,11 +554,8 @@ app.get("/api/auth/webauthn/register-options", async (c) => {
 
 // Complete registration
 app.post("/api/auth/webauthn/register", async (c) => {
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  let userId: string;
-  try { userId = (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; }
-  catch { return c.json({ error: "Unauthorized" }, 401); }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const { response, deviceName } = await c.req.json<{ response: RegistrationResponseJSON; deviceName?: string }>();
   const challenge = webauthnChallenges.get(userId);
   if (!challenge) return c.json({ error: "Challenge abgelaufen" }, 400);
@@ -624,11 +619,8 @@ app.post("/api/auth/webauthn/login", async (c) => {
 
 // List credentials
 app.get("/api/auth/webauthn/credentials", async (c) => {
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  let userId: string;
-  try { userId = (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; }
-  catch { return c.json({ error: "Unauthorized" }, 401); }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const creds = await db.select({ id: webauthnCredentials.id, deviceName: webauthnCredentials.deviceName, createdAt: webauthnCredentials.createdAt })
     .from(webauthnCredentials).where(eq(webauthnCredentials.userId, userId)).orderBy(desc(webauthnCredentials.createdAt));
   return c.json(creds);
@@ -636,11 +628,8 @@ app.get("/api/auth/webauthn/credentials", async (c) => {
 
 // Delete credential
 app.delete("/api/auth/webauthn/credentials/:credId", async (c) => {
-  const token = getCookie(c, "access_token");
-  if (!token) return c.json({ error: "Unauthorized" }, 401);
-  let userId: string;
-  try { userId = (jwt.verify(token, getJwtSecret()) as { userId: string }).userId; }
-  catch { return c.json({ error: "Unauthorized" }, 401); }
+  const userId = await sessionUserId(c);
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
   const credId = c.req.param("credId");
   await db.delete(webauthnCredentials).where(and(eq(webauthnCredentials.id, credId), eq(webauthnCredentials.userId, userId)));
   return c.json({ ok: true });
@@ -2768,6 +2757,13 @@ app.get("/api/calendar/events", async (c) => {
   return c.json(rows);
 });
 
+/** Status for a failed Google API call. Google's 401 (token expired or revoked) must not
+ *  reach the client as 401 — the frontend treats every 401 as "logged out of the app". */
+function googleErrorStatus(status: number): 400 | 403 | 404 | 409 | 500 {
+  if (status === 401) return 409;
+  return status === 400 || status === 403 || status === 404 ? status : 500;
+}
+
 // ─── Google Calendar: list calendars + fetch events ───────────────────────────
 
 // Check whether the stored Google token includes calendar.readonly scope
@@ -2791,7 +2787,7 @@ app.get("/api/google/calendar/list", async (c) => {
   });
   if (!res.ok) {
     const err = await res.json() as { error?: { message?: string } };
-    return c.json({ error: err.error?.message ?? "Calendar API error" }, res.status as 400 | 401 | 403 | 500);
+    return c.json({ error: err.error?.message ?? "Calendar API error", reconnect: res.status === 401 }, googleErrorStatus(res.status));
   }
   const data = await res.json() as { items: { id: string; summary: string; backgroundColor?: string; primary?: boolean }[] };
   return c.json(data.items ?? []);
@@ -2817,7 +2813,7 @@ app.get("/api/google/calendar/events", async (c) => {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (!res.ok) {
     const err = await res.json() as { error?: { message?: string } };
-    return c.json({ error: err.error?.message ?? "Calendar events error" }, res.status as 400 | 401 | 403 | 500);
+    return c.json({ error: err.error?.message ?? "Calendar events error", reconnect: res.status === 401 }, googleErrorStatus(res.status));
   }
   const data = await res.json() as { items: unknown[] };
   return c.json(data.items ?? []);
@@ -5135,7 +5131,7 @@ app.get("/api/google/status", async (c) => {
 app.post("/api/google/docs/create", async (c) => {
   const { title } = await c.req.json<{ title: string }>();
   const accessToken = await getDriveAccessToken(getUserId(c));
-  if (!accessToken) return c.json({ error: "Not connected to Google" }, 401);
+  if (!accessToken) return c.json({ error: "Not connected to Google" }, 503);
   const docRes = await fetch("https://docs.googleapis.com/v1/documents", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },

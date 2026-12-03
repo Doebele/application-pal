@@ -539,6 +539,7 @@ function CalendarSubSection({ onReconnect }: { onReconnect: () => void }) {
   const [calId, setCalId]             = useState("");
   const [saved, setSaved]             = useState(false);
   const [loadingCals, setLoadingCals] = useState(false);
+  const [expired, setExpired]         = useState(false);
 
   // Check scope + load saved calId
   useEffect(() => {
@@ -557,8 +558,8 @@ function CalendarSubSection({ onReconnect }: { onReconnect: () => void }) {
     if (scopeStatus !== "ok") return;
     setLoadingCals(true);
     api.get<GCalItem[]>("/api/google/calendar/list")
-      .then(r => setCalendars(r.data))
-      .catch(() => {})
+      .then(r => { setCalendars(r.data); setExpired(false); })
+      .catch((e: { response?: { data?: { reconnect?: boolean } } }) => setExpired(!!e?.response?.data?.reconnect))
       .finally(() => setLoadingCals(false));
   }, [scopeStatus]);
 
@@ -656,6 +657,16 @@ function CalendarSubSection({ onReconnect }: { onReconnect: () => void }) {
 
       {scopeStatus === "ok" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {expired && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderRadius: 8,
+              background: "rgba(251,191,36,0.08)", border: "1px solid rgba(251,191,36,0.25)" }}>
+              <InfoCircle width={14} height={14} style={{ color: "#fbbf24", flexShrink: 0 }} />
+              <div style={{ flex: 1, fontSize: 12, color: "var(--fg-2)", lineHeight: 1.5 }}>{t("settings.googleExpired")}</div>
+              <button className="btn btn-secondary" style={{ fontSize: 12, gap: 5, whiteSpace: "nowrap" }} onClick={onReconnect}>
+                <Link width={11} height={11} /> {t("settings.reconnectGoogle")}
+              </button>
+            </div>
+          )}
           <div style={{ fontSize: 12, color: "var(--fg-3)", lineHeight: 1.5 }}>
             {t("settings.calendarSelectHint")}
           </div>

@@ -761,7 +761,8 @@
       "usOnly": "currently for developers in the US only",
       "codingPlan": "needs the provider's coding subscription",
       "china": "access for mainland-China accounts"
-    }
+    },
+    "googleExpired": "The Google connection has expired or was revoked. Please reconnect."
   },
   "templates": {
     "title": "Templates",
