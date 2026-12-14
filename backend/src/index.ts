@@ -2623,12 +2623,12 @@ app.post("/api/applications/:id/match-score", async (c) => {
   // Parse response — use dedicated parser (parseJsonResponse only handles LlmExtracted shape)
   let result: { score: number; breakdown: { fachkompetenz: number; erfahrung: number; soft_skills: number; kulturelle_passung: number }; staerken: string[]; luecken: string[]; reasoning: string } | null = null;
   try {
-    let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-    cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      const p = JSON.parse(jsonMatch[0]);
-      if (typeof p.score === "number") {
+    // parseModelJson repairs what local models break: an unescaped " inside a quote
+    // („Show-&-Tell"), a raw line break, or an answer cut off at the end.
+    const p = parseModelJson(raw) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    {
+      if (typeof p.score === "number" || (typeof p.score === "string" && p.score.trim() !== "" && !isNaN(Number(p.score)))) {
+        p.score = Number(p.score);
         result = {
           score: Math.min(100, Math.max(0, Math.round(p.score))),
           breakdown: {
@@ -2646,7 +2646,8 @@ app.post("/api/applications/:id/match-score", async (c) => {
   } catch { /* handled below */ }
 
   if (!result) {
-    console.error("Invalid match score response:", raw.slice(0, 500));
+    // Head and tail: a cut-off answer shows only at the end.
+    console.error(`Invalid match score response (${raw.length} chars):`, raw.slice(0, 300), "…", raw.slice(-300));
     return c.json({ error: "KI hat kein gültiges Ergebnis zurückgegeben" }, 502);
   }
 

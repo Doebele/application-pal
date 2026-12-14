@@ -19,10 +19,11 @@ export function parseModelJson(raw: string): unknown {
   try {
     return JSON.parse(m[0]);
   } catch (first) {
-    try {
-      return JSON.parse(jsonrepair(m[0]));
-    } catch {
-      throw new ModelJsonError((first as Error).message);
+    // A cut-off answer has no closing brace: m[0] would end at the last inner "}" and drop
+    // everything after it. Repair from the first "{" to the end first, then the match.
+    for (const candidate of [s.slice(s.indexOf("{")), m[0]]) {
+      try { return JSON.parse(jsonrepair(candidate)); } catch { /* next */ }
     }
+    throw new ModelJsonError((first as Error).message);
   }
 }
